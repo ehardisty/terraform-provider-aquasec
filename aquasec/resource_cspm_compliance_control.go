@@ -28,14 +28,18 @@ func resourceCspmComplianceControl() *schema.Resource {
 				Description: "ID of the compliance program the control belongs to. Changing it creates a new control.",
 			},
 			"name": {
-				Type:        schema.TypeString,
-				Required:    true,
-				Description: "Name of the control, for example `1.1 Ensure MFA is enabled`.",
+				Type:         schema.TypeString,
+				Required:     true,
+				ValidateFunc: validateCspmControlName,
+				Description: "Name of the control, for example `1.1 Ensure MFA is enabled`, unique within the program. " +
+					"1 to 255 characters: ASCII " + cspmControlNameChars + ". Line breaks are not allowed.",
 			},
 			"description": {
-				Type:        schema.TypeString,
-				Optional:    true,
-				Description: "Description of the control.",
+				Type:         schema.TypeString,
+				Required:     true,
+				ValidateFunc: validateCspmControlDescription,
+				Description: "Description of the control. 1 to 1024 characters: ASCII " + cspmControlDescriptionChars +
+					". Line breaks are not allowed.",
 			},
 			"plugin_ids": {
 				Type:        schema.TypeSet,
@@ -126,6 +130,16 @@ type cspmComplianceControlPluginAPI interface {
 	AddCspmComplianceControlTest(controlId string, testId int) error
 	RemoveCspmComplianceControlTest(controlId string, testId int) error
 	DeleteCspmComplianceControl(id string) error
+	GetCspmComplianceControl(id string) (*client.CspmComplianceControl, error)
+}
+
+// deleteCspmComplianceControl deletes a control, counting one that no longer
+// exists as deleted.
+func deleteCspmComplianceControl(api cspmComplianceControlPluginAPI, id string) error {
+	return deleteCspmIgnoringMissing(
+		func() error { return api.DeleteCspmComplianceControl(id) },
+		func() error { _, err := api.GetCspmComplianceControl(id); return err },
+	)
 }
 
 // changeCspmComplianceControlPlugins unmaps remove and then maps add,
@@ -152,7 +166,7 @@ func mapNewCspmComplianceControlPlugins(api cspmComplianceControlPluginAPI, cont
 	if mapErr == nil {
 		return false, nil
 	}
-	if delErr := api.DeleteCspmComplianceControl(controlId); delErr != nil && !isCspmNotFound(delErr) {
+	if delErr := deleteCspmComplianceControl(api, controlId); delErr != nil {
 		return false, fmt.Errorf("%w; deleting the new control %s also failed: %v", mapErr, controlId, delErr)
 	}
 	return true, fmt.Errorf("%w; the new control %s was deleted", mapErr, controlId)
@@ -161,7 +175,7 @@ func mapNewCspmComplianceControlPlugins(api cspmComplianceControlPluginAPI, cont
 func resourceCspmComplianceControlDelete(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
 	c := m.(*client.Client)
 
-	if err := c.DeleteCspmComplianceControl(d.Id()); err != nil && !isCspmNotFound(err) {
+	if err := deleteCspmComplianceControl(c, d.Id()); err != nil {
 		return diag.FromErr(err)
 	}
 	d.SetId("")

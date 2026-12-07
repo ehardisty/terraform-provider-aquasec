@@ -6,6 +6,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/aquasecurity/terraform-provider-aquasec/client"
+	pkgerrors "github.com/pkg/errors"
 )
 
 // fakeCspmControlPluginAPI records plugin mapping calls and fails the ones it is told to.
@@ -13,6 +16,7 @@ type fakeCspmControlPluginAPI struct {
 	failAdd    map[int]bool
 	failRemove map[int]bool
 	deleteErr  error
+	getErr     error
 	calls      []string
 }
 
@@ -36,6 +40,20 @@ func (f *fakeCspmControlPluginAPI) DeleteCspmComplianceControl(id string) error 
 	f.calls = append(f.calls, "delete "+id)
 	return f.deleteErr
 }
+
+func (f *fakeCspmControlPluginAPI) GetCspmComplianceControl(id string) (*client.CspmComplianceControl, error) {
+	f.calls = append(f.calls, "get "+id)
+	if f.getErr != nil {
+		return nil, f.getErr
+	}
+	return &client.CspmComplianceControl{Id: 7}, nil
+}
+
+// errCspmNotFound is what the client returns for a 404.
+var errCspmNotFound = pkgerrors.Wrap(client.ErrCspmComplianceNotFound, "DELETE /v2/controls/7 returned status code: 404")
+
+// errCspmAccessDenied is what the API returns when deleting a control that does not exist.
+var errCspmAccessDenied = errors.New("failed DELETE /v2/controls/7. Status: 403, error message: Access denied")
 
 func TestMapNewCspmComplianceControlPlugins_MapsAll(t *testing.T) {
 	api := &fakeCspmControlPluginAPI{}
@@ -71,10 +89,13 @@ func TestMapNewCspmComplianceControlPlugins_KeepsControlWhenDeleteFails(t *testi
 	if !strings.Contains(err.Error(), "add failed") || !strings.Contains(err.Error(), "delete failed") {
 		t.Errorf("error should report both failures: %v", err)
 	}
+	if want := []string{"add 7 1", "delete 7", "get 7"}; !reflect.DeepEqual(api.calls, want) {
+		t.Fatalf("expected calls %v, got %v", want, api.calls)
+	}
 }
 
 func TestMapNewCspmComplianceControlPlugins_ControlAlreadyGoneCountsAsDeleted(t *testing.T) {
-	api := &fakeCspmControlPluginAPI{failAdd: map[int]bool{1: true}, deleteErr: errors.New("status 404")}
+	api := &fakeCspmControlPluginAPI{failAdd: map[int]bool{1: true}, deleteErr: errCspmNotFound}
 	deleted, err := mapNewCspmComplianceControlPlugins(api, "7", []int{1})
 	if err == nil || !deleted {
 		t.Fatalf("expected an error and the control treated as deleted, got deleted=%v err=%v", deleted, err)
@@ -89,5 +110,42 @@ func TestChangeCspmComplianceControlPlugins_RemovesFirstAndStopsOnFailure(t *tes
 	}
 	if want := []string{"remove 7 3", "remove 7 4"}; !reflect.DeepEqual(api.calls, want) {
 		t.Fatalf("expected calls %v, got %v", want, api.calls)
+	}
+}
+
+func TestDeleteCspmComplianceControl_AccessDeniedButGoneCountsAsDeleted(t *testing.T) {
+	api := &fakeCspmControlPluginAPI{deleteErr: errCspmAccessDenied, getErr: errCspmNotFound}
+	if err := deleteCspmComplianceControl(api, "7"); err != nil {
+		t.Fatalf("expected a missing control to count as deleted, got %v", err)
+	}
+	if want := []string{"delete 7", "get 7"}; !reflect.DeepEqual(api.calls, want) {
+		t.Fatalf("expected calls %v, got %v", want, api.calls)
+	}
+}
+
+func TestDeleteCspmComplianceControl_AccessDeniedOnExistingControlFails(t *testing.T) {
+	api := &fakeCspmControlPluginAPI{deleteErr: errCspmAccessDenied}
+	if err := deleteCspmComplianceControl(api, "7"); err != errCspmAccessDenied {
+		t.Fatalf("expected the delete error, got %v", err)
+	}
+}
+
+func TestDeleteCspmComplianceControl_NotFoundSkipsRead(t *testing.T) {
+	api := &fakeCspmControlPluginAPI{deleteErr: errCspmNotFound}
+	if err := deleteCspmComplianceControl(api, "7"); err != nil {
+		t.Fatalf("expected success, got %v", err)
+	}
+	if want := []string{"delete 7"}; !reflect.DeepEqual(api.calls, want) {
+		t.Fatalf("expected calls %v, got %v", want, api.calls)
+	}
+}
+
+func TestIsCspmNotFound_IgnoresOther404Text(t *testing.T) {
+	err := errors.New("failed PUT https://api/v2/controls/1404. Status: 422, error message: Invalid request")
+	if isCspmNotFound(err) {
+		t.Fatalf("an error that only mentions 404 must not count as not found")
+	}
+	if !isCspmNotFound(errCspmNotFound) {
+		t.Fatalf("the client's not-found error must count as not found")
 	}
 }

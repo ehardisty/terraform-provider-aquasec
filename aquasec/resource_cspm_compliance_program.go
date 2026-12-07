@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/aquasecurity/terraform-provider-aquasec/client"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
@@ -24,14 +23,18 @@ func resourceCspmComplianceProgram() *schema.Resource {
 		},
 		Schema: map[string]*schema.Schema{
 			"name": {
-				Type:        schema.TypeString,
-				Required:    true,
-				Description: "Name of the compliance program.",
+				Type:         schema.TypeString,
+				Required:     true,
+				ValidateFunc: validateCspmProgramName,
+				Description: "Name of the compliance program, unique within the account. 1 to 255 characters: ASCII " +
+					cspmProgramTextChars + ". Line breaks are not allowed.",
 			},
 			"description": {
-				Type:        schema.TypeString,
-				Optional:    true,
-				Description: "Description of the compliance program.",
+				Type:         schema.TypeString,
+				Required:     true,
+				ValidateFunc: validateCspmProgramDescription,
+				Description: "Description of the compliance program. 1 to 1024 characters, from the same characters as `name`. " +
+					"Line breaks are not allowed.",
 			},
 			"account_id": {
 				Type:        schema.TypeInt,
@@ -54,8 +57,25 @@ func resourceCspmComplianceProgram() *schema.Resource {
 }
 
 // isCspmNotFound reports whether err means the CSPM object no longer exists.
+// The client marks a 404 response (and a program missing from the list) with
+// client.ErrCspmComplianceNotFound.
 func isCspmNotFound(err error) bool {
-	return errors.Is(err, client.ErrCspmComplianceNotFound) || strings.Contains(err.Error(), "404")
+	return errors.Is(err, client.ErrCspmComplianceNotFound)
+}
+
+// deleteCspmIgnoringMissing runs del and counts the object as deleted if it no
+// longer exists. The CSPM API answers 403, not 404, when asked to update or
+// delete a program or control that does not exist, so a failed delete is
+// checked with get before it is reported.
+func deleteCspmIgnoringMissing(del func() error, get func() error) error {
+	err := del()
+	if err == nil || isCspmNotFound(err) {
+		return nil
+	}
+	if getErr := get(); getErr != nil && isCspmNotFound(getErr) {
+		return nil
+	}
+	return err
 }
 
 func resourceCspmComplianceProgramRead(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
@@ -119,7 +139,11 @@ func resourceCspmComplianceProgramUpdate(ctx context.Context, d *schema.Resource
 func resourceCspmComplianceProgramDelete(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
 	c := m.(*client.Client)
 
-	if err := c.DeleteCspmComplianceProgram(d.Id()); err != nil && !isCspmNotFound(err) {
+	err := deleteCspmIgnoringMissing(
+		func() error { return c.DeleteCspmComplianceProgram(d.Id()) },
+		func() error { _, err := c.GetCspmComplianceProgram(d.Id()); return err },
+	)
+	if err != nil {
 		return diag.FromErr(err)
 	}
 	d.SetId("")

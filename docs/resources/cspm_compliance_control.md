@@ -56,12 +56,12 @@ resource "aquasec_cspm_compliance_control" "https_listeners" {
 
 ### Required
 
-- `name` (String) Name of the control, for example `1.1 Ensure MFA is enabled`.
+- `description` (String) Description of the control. 1 to 1024 characters: ASCII letters, digits, spaces and `. _ ~ ( ) ' ! * : @ , ; + ? # % ^ & = [ ] | " / -`. Line breaks are not allowed.
+- `name` (String) Name of the control, for example `1.1 Ensure MFA is enabled`, unique within the program. 1 to 255 characters: ASCII letters, digits, spaces and `. _ ~ ( ) ' ! * : @ , + ? # % ^ & = [ ] | " / -`. Line breaks are not allowed.
 - `program_id` (Number) ID of the compliance program the control belongs to. Changing it creates a new control.
 
 ### Optional
 
-- `description` (String) Description of the control.
 - `plugin_ids` (Set of Number) IDs of the CSPM plugins mapped to the control: `aquasec_cspm_plugin.<name>.id` for a custom plugin in the same configuration, or `ids` from the `aquasec_cspm_plugins` data source for built-in plugins and plugins managed elsewhere. The Aqua API calls these tests (`test_id`).
 
 ### Read-Only

@@ -30,11 +30,8 @@ output "program_id" {
 
 ### Required
 
-- `name` (String) Name of the compliance program.
-
-### Optional
-
-- `description` (String) Description of the compliance program.
+- `description` (String) Description of the compliance program. 1 to 1024 characters, from the same characters as `name`. Line breaks are not allowed.
+- `name` (String) Name of the compliance program, unique within the account. 1 to 255 characters: ASCII letters, digits, spaces and `. _ ~ ( ) ' ! * : @ , ; + ? # $ % ^ & = { } [ ] | " / -`. Line breaks are not allowed.
 
 ### Read-Only
 
