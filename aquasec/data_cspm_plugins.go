@@ -3,6 +3,7 @@ package aquasec
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/aquasecurity/terraform-provider-aquasec/client"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
@@ -27,7 +28,9 @@ func dataSourceCspmPlugins() *schema.Resource {
 			"search": {
 				Type:     schema.TypeString,
 				Optional: true,
-				Description: "Free-text search, as in the Aqua console. Matches words in plugin titles and descriptions. " +
+				Description: "Search text, as in the Aqua console. Returns plugins whose title, description, more info, key " +
+					"(`query`) or ID contains this exact text, so `S3 Bucket` matches `S3 Bucket Logging` but `s3 logging` " +
+					"does not. It is not a word search. A search that matches nothing returns empty `ids` without an error. " +
 					"Use it to narrow large lookups; combine with `title` or `query` for an exact match.",
 			},
 			"title": {
@@ -160,10 +163,9 @@ func dataCspmPluginsRead(ctx context.Context, d *schema.ResourceData, m interfac
 		pluginType: d.Get("plugin_type").(string),
 	}
 	search := d.Get("search").(string)
-	// Let the API narrow an exact title lookup instead of listing every plugin.
 	apiSearch := search
 	if apiSearch == "" {
-		apiSearch = filter.title
+		apiSearch = cspmTitleSearch(filter.title)
 	}
 
 	all, err := c.GetCspmPlugins(apiSearch)
@@ -180,6 +182,18 @@ func dataCspmPluginsRead(ctx context.Context, d *schema.ResourceData, m interfac
 	}
 	d.SetId(fmt.Sprintf("cspm_plugins|%s|%s|%s|%s|%s|%s", search, filter.title, filter.query, filter.cloud, filter.customId, filter.pluginType))
 	return nil
+}
+
+// cspmTitleSearch returns the API search to use for an exact title lookup, so
+// the API narrows the list instead of returning every plugin. The API matches
+// search as a SQL LIKE pattern, where a backslash is an escape character, so a
+// title containing one would never match; then nothing is searched and the
+// exact-title filter is applied to the full list instead.
+func cspmTitleSearch(title string) string {
+	if strings.Contains(title, `\`) {
+		return ""
+	}
+	return title
 }
 
 func flattenCspmPlugins(all []client.CspmPluginSummary, filter cspmPluginFilter) ([]int, []interface{}) {

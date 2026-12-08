@@ -28,9 +28,11 @@ data "aquasec_cspm_plugins" "storage_retention" {
   plugin_type = "custom"
 }
 
-# Every AWS plugin whose title or description mentions S3 logging.
-data "aquasec_cspm_plugins" "s3_logging" {
-  search = "s3 logging"
+# Every AWS plugin whose title, description, more info or key contains the
+# exact text "S3 Bucket" (for example "S3 Bucket Logging"). search matches a
+# substring, not separate words: "s3 logging" would not match that title.
+data "aquasec_cspm_plugins" "s3_bucket" {
+  search = "S3 Bucket"
   cloud  = "aws"
 }
 
@@ -40,17 +42,18 @@ resource "aquasec_cspm_compliance_program" "example" {
 }
 
 resource "aquasec_cspm_compliance_control" "storage" {
-  program_id = aquasec_cspm_compliance_program.example.id
-  name       = "1.2 Storage is versioned and logged"
+  program_id  = aquasec_cspm_compliance_program.example.id
+  name        = "1.2 Storage is versioned and protected"
+  description = "S3 buckets keep versions and follow the storage baseline"
   plugin_ids = concat(
     data.aquasec_cspm_plugins.s3_versioning.ids,
     data.aquasec_cspm_plugins.storage_retention.ids,
-    data.aquasec_cspm_plugins.s3_logging.ids,
+    data.aquasec_cspm_plugins.s3_bucket.ids,
   )
 }
 
-output "s3_logging_plugins" {
-  value = [for p in data.aquasec_cspm_plugins.s3_logging.plugins : "${p.id}: ${p.title}"]
+output "s3_bucket_plugins" {
+  value = [for p in data.aquasec_cspm_plugins.s3_bucket.plugins : "${p.id}: ${p.title}"]
 }
 ```
 
@@ -63,7 +66,7 @@ output "s3_logging_plugins" {
 - `custom_id` (String) Exact custom ID set on a custom plugin (`aquasec_cspm_plugin.custom_id`).
 - `plugin_type` (String) Return only `built_in` plugins provided by Aqua, or only `custom` plugins created in your account.
 - `query` (String) Exact plugin key, for example `bucketVersioning`. Built-in plugin keys are the same in every environment, which makes this the most reliable way to find a built-in plugin.
-- `search` (String) Free-text search, as in the Aqua console. Matches words in plugin titles and descriptions. Use it to narrow large lookups; combine with `title` or `query` for an exact match.
+- `search` (String) Search text, as in the Aqua console. Returns plugins whose title, description, more info, key (`query`) or ID contains this exact text, so `S3 Bucket` matches `S3 Bucket Logging` but `s3 logging` does not. It is not a word search. A search that matches nothing returns empty `ids` without an error. Use it to narrow large lookups; combine with `title` or `query` for an exact match.
 - `title` (String) Exact plugin title, for example `S3 Bucket Versioning`.
 
 ### Read-Only

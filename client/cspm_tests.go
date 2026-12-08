@@ -13,7 +13,8 @@ import (
 //	GET /v2/tests?page=N&pagesize=N&order=asc&expand=category,disabled[&search=text]
 //
 // The response is {"data":{"count","totalPages","pagesize","page","tests":[...]}}.
-// search is the console's free-text search; it matches titles and descriptions but not custom_id.
+// search is a substring match (SQL LIKE '%search%') across title, description,
+// more_info, query and id; it does not match custom_id.
 
 const (
 	cspmTestsPath     = "/v2/tests"

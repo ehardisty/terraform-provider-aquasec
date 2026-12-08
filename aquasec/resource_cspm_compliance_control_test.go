@@ -18,6 +18,11 @@ type fakeCspmControlPluginAPI struct {
 	deleteErr  error
 	getErr     error
 	calls      []string
+	// mapped is the plugins Get reports as mapped to the control.
+	mapped []int
+	// hideOnFailedRemove drops a plugin from mapped when its unmap fails, as
+	// Aqua does for a plugin that was deleted.
+	hideOnFailedRemove bool
 }
 
 func (f *fakeCspmControlPluginAPI) AddCspmComplianceControlTest(controlId string, testId int) error {
@@ -31,6 +36,9 @@ func (f *fakeCspmControlPluginAPI) AddCspmComplianceControlTest(controlId string
 func (f *fakeCspmControlPluginAPI) RemoveCspmComplianceControlTest(controlId string, testId int) error {
 	f.calls = append(f.calls, "remove "+controlId+" "+strconv.Itoa(testId))
 	if f.failRemove[testId] {
+		if f.hideOnFailedRemove {
+			f.mapped = removeInt(f.mapped, testId)
+		}
 		return errors.New("remove failed")
 	}
 	return nil
@@ -46,7 +54,21 @@ func (f *fakeCspmControlPluginAPI) GetCspmComplianceControl(id string) (*client.
 	if f.getErr != nil {
 		return nil, f.getErr
 	}
-	return &client.CspmComplianceControl{Id: 7}, nil
+	tests := make([]client.CspmComplianceTest, 0, len(f.mapped))
+	for _, id := range f.mapped {
+		tests = append(tests, client.CspmComplianceTest{Id: id})
+	}
+	return &client.CspmComplianceControl{Id: 7, Tests: tests}, nil
+}
+
+func removeInt(ids []int, id int) []int {
+	out := []int{}
+	for _, v := range ids {
+		if v != id {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // errCspmNotFound is what the client returns for a 404.
@@ -147,5 +169,48 @@ func TestIsCspmNotFound_IgnoresOther404Text(t *testing.T) {
 	}
 	if !isCspmNotFound(errCspmNotFound) {
 		t.Fatalf("the client's not-found error must count as not found")
+	}
+}
+
+func TestSyncCspmComplianceControlPlugins_DiffsAgainstLiveControl(t *testing.T) {
+	// State had plugins 1 and 2. Plugin 1 was replaced by plugin 9, and Aqua no
+	// longer lists the deleted plugin 1, so it must not be unmapped.
+	api := &fakeCspmControlPluginAPI{mapped: []int{2, 3}}
+	if err := syncCspmComplianceControlPlugins(api, "7", []int{2, 9}); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if want := []string{"get 7", "remove 7 3", "add 7 9"}; !reflect.DeepEqual(api.calls, want) {
+		t.Fatalf("expected calls %v, got %v", want, api.calls)
+	}
+}
+
+func TestSyncCspmComplianceControlPlugins_FailedUnmapOfGonePluginCountsAsDone(t *testing.T) {
+	api := &fakeCspmControlPluginAPI{mapped: []int{1}, failRemove: map[int]bool{1: true}, hideOnFailedRemove: true}
+	if err := syncCspmComplianceControlPlugins(api, "7", []int{9}); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if want := []string{"get 7", "remove 7 1", "get 7", "add 7 9"}; !reflect.DeepEqual(api.calls, want) {
+		t.Fatalf("expected calls %v, got %v", want, api.calls)
+	}
+}
+
+func TestSyncCspmComplianceControlPlugins_FailedUnmapOfMappedPluginFails(t *testing.T) {
+	api := &fakeCspmControlPluginAPI{mapped: []int{1}, failRemove: map[int]bool{1: true}}
+	err := syncCspmComplianceControlPlugins(api, "7", []int{9})
+	if err == nil || !strings.Contains(err.Error(), "unmap plugin 1") {
+		t.Fatalf("expected the unmap of plugin 1 to fail, got %v", err)
+	}
+	if want := []string{"get 7", "remove 7 1", "get 7"}; !reflect.DeepEqual(api.calls, want) {
+		t.Fatalf("expected calls %v, got %v", want, api.calls)
+	}
+}
+
+func TestSyncCspmComplianceControlPlugins_ReadFailureStops(t *testing.T) {
+	api := &fakeCspmControlPluginAPI{getErr: errors.New("boom")}
+	if err := syncCspmComplianceControlPlugins(api, "7", []int{9}); err == nil {
+		t.Fatal("expected an error when the control cannot be read")
+	}
+	if want := []string{"get 7"}; !reflect.DeepEqual(api.calls, want) {
+		t.Fatalf("expected calls %v, got %v", want, api.calls)
 	}
 }

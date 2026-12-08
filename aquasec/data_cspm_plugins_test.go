@@ -43,3 +43,17 @@ func TestFlattenCspmPlugins_Filters(t *testing.T) {
 		t.Errorf("unexpected flattened custom plugin %v", p)
 	}
 }
+
+func TestCspmTitleSearch_SkipsTitlesWithBackslash(t *testing.T) {
+	if got := cspmTitleSearch("S3 Bucket Versioning"); got != "S3 Bucket Versioning" {
+		t.Errorf("expected the title to be searched, got %q", got)
+	}
+	if got := cspmTitleSearch(`a\b`); got != "" {
+		t.Errorf("a title with a backslash must not be searched, got %q", got)
+	}
+	// The exact-title filter still finds it in the full list.
+	all := []client.CspmPluginSummary{{Id: 1, Title: `a\b`, AccountId: 5}, {Id: 2, Title: "ab", AccountId: 5}}
+	if ids, _ := flattenCspmPlugins(all, cspmPluginFilter{title: `a\b`}); !reflect.DeepEqual(ids, []int{1}) {
+		t.Errorf("expected only plugin 1, got %v", ids)
+	}
+}

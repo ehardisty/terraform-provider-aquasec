@@ -110,10 +110,7 @@ func resourceCspmComplianceControlUpdate(ctx context.Context, d *schema.Resource
 		err = c.UpdateCspmComplianceControl(d.Id(), expandCspmComplianceControl(d))
 	}
 	if err == nil && d.HasChange("plugin_ids") {
-		oldRaw, newRaw := d.GetChange("plugin_ids")
-		oldSet, newSet := oldRaw.(*schema.Set), newRaw.(*schema.Set)
-		err = changeCspmComplianceControlPlugins(c, d.Id(),
-			expandIntSet(newSet.Difference(oldSet)), expandIntSet(oldSet.Difference(newSet)))
+		err = syncCspmComplianceControlPlugins(c, d.Id(), expandIntSet(d.Get("plugin_ids").(*schema.Set)))
 	}
 	if err != nil {
 		// Record what Aqua actually holds, so the next plan shows the changes
@@ -156,6 +153,58 @@ func changeCspmComplianceControlPlugins(api cspmComplianceControlPluginAPI, cont
 		}
 	}
 	return nil
+}
+
+// syncCspmComplianceControlPlugins makes the plugins mapped to a control match
+// desired. It compares against the control as Aqua holds it now rather than the
+// previous state: when a mapped plugin is replaced, Terraform deletes the old
+// plugin before updating the control, and Aqua then no longer treats the old
+// plugin as mapped, so unmapping it would fail. A plugin whose unmap fails is
+// also counted as unmapped if a fresh read shows it is no longer mapped.
+func syncCspmComplianceControlPlugins(api cspmComplianceControlPluginAPI, controlId string, desired []int) error {
+	control, err := api.GetCspmComplianceControl(controlId)
+	if err != nil {
+		return fmt.Errorf("failed to read the plugins mapped to control %s: %w", controlId, err)
+	}
+	mapped := intSet(control.TestIds())
+	want := intSet(desired)
+
+	for _, pluginId := range control.TestIds() {
+		if want[pluginId] {
+			continue
+		}
+		if err := api.RemoveCspmComplianceControlTest(controlId, pluginId); err != nil {
+			if !cspmPluginNoLongerMapped(api, controlId, pluginId) {
+				return fmt.Errorf("failed to unmap plugin %d from control %s: %w", pluginId, controlId, err)
+			}
+		}
+	}
+
+	var add []int
+	for _, pluginId := range desired {
+		if !mapped[pluginId] {
+			add = append(add, pluginId)
+		}
+	}
+	return changeCspmComplianceControlPlugins(api, controlId, add, nil)
+}
+
+// cspmPluginNoLongerMapped reports whether a fresh read of the control shows
+// pluginId is not mapped to it.
+func cspmPluginNoLongerMapped(api cspmComplianceControlPluginAPI, controlId string, pluginId int) bool {
+	control, err := api.GetCspmComplianceControl(controlId)
+	if err != nil {
+		return false
+	}
+	return !intSet(control.TestIds())[pluginId]
+}
+
+func intSet(ids []int) map[int]bool {
+	set := make(map[int]bool, len(ids))
+	for _, id := range ids {
+		set[id] = true
+	}
+	return set
 }
 
 // mapNewCspmComplianceControlPlugins maps plugins to a control that was just
